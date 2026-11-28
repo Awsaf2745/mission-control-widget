@@ -4,6 +4,7 @@ mod claude;
 mod cleaner;
 mod codex;
 mod credits;
+mod health;
 mod login;
 mod network;
 mod processes;
@@ -56,7 +57,8 @@ use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, State, 
 const W: f64 = 800.0;
 const H: f64 = 700.0;
 // Small while collapsed (only the notch, bubble and toast) so idle compositing stays cheap.
-const SMALL_H: f64 = 150.0;
+// 196 leaves room for the health-check popup under the notch (as in the pure Rust edition).
+const SMALL_H: f64 = 196.0;
 
 pub struct App {
     handle: AppHandle,
@@ -74,6 +76,10 @@ pub struct App {
     work_area: Mutex<Option<(i32, i32, u32, u32, f64)>>,
     /// live power draw and the energy log (started once the state exists)
     power: std::sync::OnceLock<Arc<power::PowerMon>>,
+    /// AI health checks and the hourly stats log
+    health: health::Health,
+    /// when the current fullscreen idle began
+    idle_since: Mutex<Option<std::time::Instant>>,
     #[cfg(windows)]
     dock: dock::Dock,
     #[cfg(windows)]
@@ -204,6 +210,7 @@ impl App {
             return;
         }
         self.stop_work();
+        *self.idle_since.lock().unwrap() = Some(std::time::Instant::now());
         self.emit("idle", true);
         if let Some(w) = self.main() {
             self.hide(&w);
@@ -225,6 +232,10 @@ impl App {
         self.emit("idle", false);
         self.start_work();
         self.update_tray();
+        // a long fullscreen session (usually a game) just ended: the health watch checks once stats flow
+        if let Some(t) = self.idle_since.lock().unwrap().take() {
+            self.health.after_fullscreen(self, t.elapsed().as_secs_f64());
+        }
     }
 
     // ---------------- tray ----------------
@@ -465,6 +476,8 @@ impl App {
                 "daysTracked": sm.days_tracked, "dailyWh": sm.daily_wh, "basis": sm.basis, "avgW": sm.avg_w, "hours": sm.hours,
             },
             "currency": s.currency, "restAutoW": s.rest_auto_w, "effAuto": s.eff_auto,
+            // macOS reads the Mac's own DC input; the wall figure is then an estimate
+            "sourceNote": s.source_note, "dcMeasured": s.dc_measured, "platform": if cfg!(target_os = "macos") { "darwin" } else { "win32" },
         })
     }
 }
@@ -732,6 +745,24 @@ fn limits_refresh(s: S) {
 
 // ---- Power and Credits tabs (shared with the pure Rust edition) ----
 
+// ---- AI health checks ----
+
+#[tauri::command]
+fn health_get(s: S) -> Value {
+    s.health.state(&s)
+}
+
+#[tauri::command]
+fn health_check_now(s: S) {
+    s.health.check_now(s.inner());
+}
+
+/// Sets up a fresh "Fix it" chat with the top model and returns the prompt to send.
+#[tauri::command]
+fn health_fix(s: S, id: u64) -> Result<Value, String> {
+    s.health.fix_prompt(&s, id)
+}
+
 #[tauri::command]
 fn power_get(s: S) -> Value {
     s.power_json()
@@ -811,7 +842,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             set_interactive, ui_focus, ui_size, settings_get, settings_set, static_get, procs_list, procs_kill, cleaner_scan, cleaner_clean,
             speed_run, ai_send, ai_stop, ai_new, app_quit, sys_helper, sys_wifi, sys_wifi_connect, sys_wifi_disconnect, sys_plans,
-            sys_set_plan, sys_session, sys_open, limits_get, limits_refresh, power_get, credits_get, open_url, dev_report
+            sys_set_plan, sys_session, sys_open, limits_get, limits_refresh, power_get, credits_get, open_url, health_get, health_check_now, health_fix, dev_report
         ])
         .setup(move |app| {
             let handle = app.handle().clone();
@@ -858,6 +889,8 @@ pub fn run() {
                 cursor_gen: AtomicU64::new(0),
                 work_area: Mutex::new(None),
                 power: std::sync::OnceLock::new(),
+                health: health::Health::new(),
+                idle_since: Mutex::new(None),
                 #[cfg(windows)]
                 dock: dock::Dock::spawn(),
                 #[cfg(windows)]
@@ -866,6 +899,17 @@ pub fn run() {
             // Power readings run on their own thread for as long as the app runs (also while idle)
             let _ = st.power.set(power::PowerMon::start(st.clone()));
             app.manage(st.clone());
+            {
+                // the health watch reads every stats sample the interface gets
+                use tauri::Listener;
+                let h = handle.clone();
+                handle.listen_any("stats", move |e| {
+                    if let Ok(v) = serde_json::from_str::<Value>(e.payload()) {
+                        let s = state(&h);
+                        s.health.on_stats(&s, v);
+                    }
+                });
+            }
             {
                 let h = handle.clone();
                 *codex.on_turn_finished.lock().unwrap() = Some(Arc::new(move || {
@@ -951,6 +995,15 @@ pub fn run() {
             let gs = app.global_shortcut();
             let _ = gs.register(panel_key);
             let _ = gs.register(chat_key);
+
+            // dev: MC_PET_TEST=rocket|comfy|jolly0..3 holds that pet mood, to see the animations
+            if let Ok(t) = std::env::var("MC_PET_TEST") {
+                let w = win.clone();
+                tauri::async_runtime::spawn(async move {
+                    tokio::time::sleep(Duration::from_secs(2)).await;
+                    let _ = w.eval(format!("window.__petTest = {}; pet.refresh();", serde_json::to_string(&t).unwrap()));
+                });
+            }
 
             if std::env::var_os("MC_SELFTEST").is_some() {
                 let w = win.clone();

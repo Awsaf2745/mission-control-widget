@@ -41,6 +41,8 @@
     const p = await mc.getPower();
     return { ready: p.ready, wallW: p.wallW, dcW: p.dcW, measured: p.measured, parts: p.parts.map((x) => `${x.kind}:${x.name}:${x.watts.toFixed(1)}W:${x.src}`), hist: p.hist.length, today: p.summary.today, basis: p.summary.basis, currency: p.currency };
   });
+  await rec('getHealth', async () => { const h = await mc.getHealth(); return { enabled: h.enabled, checking: h.checking, checkedBy: h.checkedBy, fixLabel: h.fixLabel, events: h.events.length, peaks: h.peaks }; });
+  await rec('healthFix(missing id rejects)', () => mc.healthFix(999999999));
   await rec('getCredits', async () => { const c = await mc.getCredits(false); return { repo: c.repo, error: c.error, people: c.people.map((p) => `${p.login}(${p.commits})`) }; });
   await rec('openUrl(non-GitHub rejects)', () => mc.openUrl('https://example.com/'));
   await rec('tabs', () => [...document.querySelectorAll('.tab')].filter((t) => t.offsetWidth).map((t) => `${t.dataset.tab}:${t.offsetWidth}`).concat(`tabsRight:${Math.round(document.querySelector('.tabs').getBoundingClientRect().right)}`, `toolsLeft:${Math.round(document.querySelector('#tabs .tools').getBoundingClientRect().left)}`));

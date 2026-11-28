@@ -85,6 +85,7 @@ async function setMode(m) {
   if (m === 'panel') { onTab(state.tab); requestAnimationFrame(moveInk); }
   if (m !== 'panel') { stopAppsPolling(); controls.stop(); power.stop(); }
   pet.refresh();
+  health.renderPopup();
   loop.kick();
 }
 document.addEventListener('click', (e) => {
@@ -155,21 +156,198 @@ function onTab(tab) {
   loop.kick();
 }
 
+// ---------------- the pet's rocket (network at 10 MB/s or more; ported from the pure Rust edition) ----------------
+// Drawn in the pet's own coordinates (0..46 x 0..44); the canvas sits at (-57, -30) around the pet.
+const rocket = {
+  c: $('#pet .pet-rocket'), raf: 0,
+  start() { if (!this.raf) this.raf = requestAnimationFrame(() => this.frame()); },
+  stop() { cancelAnimationFrame(this.raf); this.raf = 0; },
+  frame() {
+    this.draw(performance.now() / 1000);
+    this.raf = document.hidden ? 0 : requestAnimationFrame(() => this.frame());
+  },
+  draw(t) {
+    const c = this.c, dpr = window.devicePixelRatio || 1;
+    if (c.width !== 160 * dpr) { c.width = 160 * dpr; c.height = 150 * dpr; }
+    const g = c.getContext('2d');
+    g.setTransform(dpr, 0, 0, dpr, 57 * dpr, 30 * dpr);
+    g.clearRect(-57, -30, 160, 150);
+    const fill = (col) => { g.fillStyle = col; g.fill(); };
+    // speed lines and smoke stay under the notch (pet y >= 45), clear of the bar's chips
+    g.save(); g.beginPath(); g.rect(-57, 45, 160, 120); g.clip();
+    [-30, -22, -14, 60, 68, 76, -38, 84, -6].forEach((x, i) => {
+      const ph = (t * 2.6 + i * 0.377) % 1, y = -24 + ph * 120, len = 10 + Math.abs(Math.sin(i * 1.7)) * 10;
+      const al = 0.45 * Math.max(0, 1 - Math.abs(ph - 0.5) * 2);
+      g.strokeStyle = `rgba(158,246,255,${al})`; g.lineWidth = 1.2; g.beginPath(); g.moveTo(x, y); g.lineTo(x, y + len); g.stroke();
+    });
+    const flick = 1 + 0.22 * Math.sin(t * 37) + 0.12 * Math.sin(t * 23), fl = 22 * flick;
+    for (let i = 0; i < 8; i++) {
+      const ph = (t * 1.3 + i / 8) % 1, x = 23 + Math.sin(i * 2.1) * (3 + ph * 16), y = 62 + fl * 0.7 + ph * 36;
+      g.beginPath(); g.arc(x, y, 2.5 + ph * 6, 0, Math.PI * 2); fill(`rgba(190,205,230,${0.3 * (1 - ph)})`);
+    }
+    g.restore();
+    // flame: glow, then orange, yellow and a white-hot core
+    const rg = g.createRadialGradient(23, 66 + fl * 0.3, 0, 23, 66 + fl * 0.3, 22);
+    rg.addColorStop(0, 'rgba(255,138,61,0.45)'); rg.addColorStop(1, 'rgba(255,138,61,0)');
+    g.fillStyle = rg; g.fillRect(1, 44 + fl * 0.3, 44, 44);
+    const flame = (hw, len, col) => {
+      const w = (u) => hw * Math.pow(1 - u, 0.7) * (1 + 0.25 * Math.sin(u * Math.PI));
+      g.beginPath();
+      for (let i = 0; i <= 10; i++) g.lineTo(23 + w(i / 10), 60 + (i / 10) * len);
+      for (let i = 9; i >= 0; i--) g.lineTo(23 - w(i / 10), 60 + (i / 10) * len);
+      g.closePath(); fill(col);
+    };
+    flame(6.5, fl, 'rgba(255,107,45,0.9)'); flame(4.3, fl * 0.7, '#ffd24d'); flame(2.2, fl * 0.38, '#fff');
+    // fins
+    const poly = (pts, col) => { g.beginPath(); pts.forEach(([x, y]) => g.lineTo(x, y)); g.closePath(); fill(col); };
+    poly([[15, 44], [15, 57], [7, 61], [8, 52]], '#ff4f8b');
+    poly([[31, 44], [38, 52], [39, 61], [31, 57]], '#ff4f8b');
+    // body: a shaded cylinder with a stripe and a porthole, then the nozzle
+    const bg = g.createLinearGradient(14, 0, 32, 0);
+    bg.addColorStop(0, '#8c9cb6'); bg.addColorStop(0.42, '#f4f8ff'); bg.addColorStop(1, '#5a6884');
+    g.beginPath(); g.roundRect(14, 26, 18, 32, 7); fill(bg);
+    g.fillStyle = '#ff4f8b'; g.fillRect(14, 45, 18, 3.5);
+    g.beginPath(); g.arc(23, 52.5, 2.4, 0, Math.PI * 2); fill('#1a2a44');
+    g.beginPath(); g.arc(23, 52.5, 1.5, 0, Math.PI * 2); fill('#3ef3ff');
+    g.beginPath(); g.roundRect(18, 57, 10, 4, 1.5); fill('#3a4458');
+  },
+};
+
+// ---------------- AI health checks (shown when the backend provides mc.getHealth) ----------------
+// A small model looks at the stats at startup, under strain and after long fullscreen sessions; findings
+// pop up under the notch, and "Fix it" hands the job to the top model in a fresh chat.
+const HEALTH_COLOR = { critical: 'var(--red)', warn: 'var(--amber)', checking: 'var(--cyan)', ok: 'var(--green)' };
+const health = {
+  data: null, alert: null, alertUntil: 0, alertShown: false, timer: 0,
+  on() { return !!mc.getHealth; },
+  watching() { return this.on() && !!state.settings.healthChecks; },
+  bad(e) { return !!e && (e.status === 'warn' || e.status === 'critical'); },
+  alertBad() { return this.bad(this.alert); },
+  visible() { return !!this.alert && state.mode === 'collapsed'; },
+  update(d) {
+    if (!d) return;
+    this.data = d;
+    if (d.alert && d.alert.event) {
+      // a check in the popup: problems (and running checks) stay until dismissed, the rest for a while
+      const same = this.alert && this.alert.id === d.alert.event.id;
+      this.alert = d.alert.event;
+      if (!same) this.alertShown = false;
+      this.alertSecs = d.alert.secs;
+      if (same && this.alertShown && d.alert.secs > 0) this.alertUntil = Date.now() + d.alert.secs * 1000;
+    } else if (this.alert) {
+      // keep the popup's event current (the verdict replaces "checking")
+      const e = (d.events || []).find((x) => x.id === this.alert.id);
+      if (e) this.alert = e;
+    }
+    this.render();
+  },
+  render() {
+    const d = this.data;
+    if (!d) return;
+    // the Overview card
+    $('#hc-by').textContent = d.checkedBy ? `CHECKED BY ${d.checkedBy.toUpperCase()}` : '';
+    const now = $('#hc-now');
+    now.textContent = d.checking ? 'Checking...' : 'Check now';
+    now.disabled = !!d.checking || !state.stats;
+    const ai = !!state.provider;
+    $('#hc-list').innerHTML = d.events.length ? d.events.map((e) => {
+      const by = e.status === 'checking' ? 'checking...' : e.by;
+      const sub = e.action ? `${e.summary}  →  ${e.action}` : e.summary;
+      const fix = ai && this.bad(e) && e.fix ? `<button class="ghost" data-hfix="${e.id}"${state.claudeBusy ? ' disabled' : ''}>Fix</button>` : '<span></span>';
+      return `<div class="hc-row${this.bad(e) ? ' bad' : ''}" style="--sc:${HEALTH_COLOR[e.status] || 'var(--green)'}"><i class="dot"></i>
+        <div class="t"><b>${esc(e.title)}</b><small>${esc(sub)}</small></div><span class="by">${esc(by)}</span>${fix}<span class="when">${esc(ago(e.at))}</span></div>`;
+    }).join('') : `<div class="hc-empty">${d.enabled ? 'No checks yet. The first one runs shortly after startup.' : 'Health checks are off (Settings).'}</div>`;
+    const p = d.peaks || {};
+    $('#hc-peaks').textContent = `Peaks in the last 24 h: CPU ${Math.round(p.cpu || 0)}% · RAM ${Math.round(p.ram || 0)}%${p.gpuTemp > 0 ? ` · GPU ${Math.round(p.gpuTemp)}°C` : ''} · stats logged hourly`;
+    this.renderPopup();
+  },
+  renderPopup() {
+    const el = $('#health-pop'), e = this.alert;
+    clearTimeout(this.timer);
+    if (e && state.mode === 'collapsed') {
+      if (!this.alertShown) { this.alertShown = true; this.alertUntil = this.alertSecs > 0 ? Date.now() + this.alertSecs * 1000 : 0; }
+      if (this.alertUntil && Date.now() >= this.alertUntil) { this.alert = null; el.classList.remove('show'); pet.refresh(); return; }
+      if (this.alertUntil) this.timer = setTimeout(() => this.renderPopup(), this.alertUntil - Date.now() + 20);
+      el.style.setProperty('--sc', HEALTH_COLOR[e.status] || 'var(--green)');
+      el.classList.toggle('pulse', e.status === 'checking' || this.bad(e));
+      el.querySelector('.hp-title').textContent = e.title;
+      el.querySelector('.hp-by').textContent = e.status === 'checking' ? `asking ${e.by}...` : e.by;
+      el.querySelector('.hp-sum').textContent = e.summary;
+      el.querySelector('.hp-act').textContent = e.action ? `→ ${e.action}` : '';
+      const fix = el.querySelector('.hp-fix');
+      fix.textContent = (this.data && this.data.fixLabel) || 'Fix it';
+      fix.classList.toggle('hide', !(state.provider && this.bad(e) && e.fix));
+      el.classList.add('show');
+      hideBubble();
+    } else el.classList.remove('show');
+    pet.refresh();
+  },
+  dismiss() { this.alert = null; this.renderPopup(); },
+  async fix(id) {
+    if (!state.provider) { toast('Connect Claude Code or Codex to fix issues'); return; }
+    if (state.claudeBusy) { toast('The assistant is busy; try again when it finishes'); return; }
+    newChat('');
+    let r;
+    try { r = await mc.healthFix(id); } catch (err) { toast(err.message); return; }
+    this.dismiss();
+    await setMode('chat');
+    sendChat(r.prompt);
+  },
+};
+function ago(at) {
+  const d = new Date(at), today = new Date().toDateString() === d.toDateString();
+  const hm = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+  return today ? hm : `${d.toLocaleDateString([], { weekday: 'short' })} ${hm}`;
+}
+$('#hc-now').addEventListener('click', () => { if (mc.healthCheckNow) mc.healthCheckNow(); });
+$('#hc-list').addEventListener('click', (e) => { const b = e.target.closest('[data-hfix]'); if (b) health.fix(Number(b.dataset.hfix)); });
+$('#health-pop .hp-x').addEventListener('click', () => health.dismiss());
+$('#health-pop .hp-fix').addEventListener('click', () => { if (health.alert) health.fix(health.alert.id); });
+$('#health-pop .hp-det').addEventListener('click', async () => {
+  health.dismiss();
+  await setMode('panel');
+  $('.tab[data-tab="overview"]').click();
+});
+if (mc.onHealth) mc.onHealth((d) => health.update(d));
+document.body.classList.toggle('has-health', health.on());
+
 // ---------------- pet ----------------
 const pet = {
   el: $('#pet'), eyes: $('#pet .eyes'),
   tx: 0, ty: 0, x: 0, y: 0, raf: 0,
   mood: 'calm',
+  normalSince: 0, rocket: false, rocketLo: 0, jollyTimer: 0, jollyEnd: 0,
   refresh() {
     const s = state.stats;
     let mood = 'calm';
     const ramPct = s ? (s.mem.used / s.mem.total) * 100 : 0;
+    const now = performance.now() / 1000, test = window.__petTest || '';
+    // rocket: on at 10 MB/s (either direction), off once it stays under 8 MB/s for 3 s
+    const net = s ? Math.max(s.net.down, s.net.up) : 0, MB = 1024 * 1024;
+    if (test === 'rocket') this.rocket = true;
+    else if (!s) this.rocket = false;
+    else if (net >= 10 * MB) { this.rocket = true; this.rocketLo = 0; }
+    else if (this.rocket && net < 8 * MB) { if (!this.rocketLo) this.rocketLo = now; else if (now - this.rocketLo > 3) this.rocket = false; }
+    else this.rocketLo = 0;
+    // comfy: nothing wrong (easy load and memory, no open health warning, someone at the PC) for 10 min
+    const normal = !!s && s.cpu < 60 && ramPct < 85 && !health.alertBad() && !state.speedRunning && state.userIdle <= 180;
+    if (!normal) this.normalSince = 0; else if (!this.normalSince) this.normalSince = now;
+    const comfy = test === 'comfy' || test.startsWith('jolly') || (this.normalSince && now - this.normalSince >= 600);
     if (state.claudeBusy) mood = 'think';
+    else if (this.rocket) mood = 'rocket';
     else if (state.speedRunning) mood = 'excited';
     else if (state.hover || state.mode !== 'collapsed') mood = 'happy';
     else if (s && (s.cpu > 88 || ramPct > 93)) mood = 'stressed';
     else if (state.userIdle > 180) mood = 'sleep';
-    if (mood !== this.mood) { this.el.classList.remove(this.mood); this.el.classList.add(mood); this.mood = mood; }
+    else if (comfy) mood = 'comfy';
+    if (mood !== this.mood) {
+      this.el.classList.remove(this.mood); this.el.classList.add(mood); this.mood = mood;
+      // jolly bits: a hop, a little dance, a tune or a sparkly wink every 18-38 s while comfy
+      clearTimeout(this.jollyTimer);
+      if (mood === 'comfy') this.jollyTimer = setTimeout(() => this.jolly(), 3000);
+    }
+    this.el.classList.toggle('collapsed', state.mode === 'collapsed');
+    if (mood === 'rocket' && state.mode === 'collapsed') rocket.start(); else rocket.stop();
     // calm colour drifts cyan -> violet with CPU load
     // Hue in 4 coarse steps so the colour (and its glow transition) only changes on real load shifts
     const step = s && mood === 'calm' ? Math.min(3, Math.floor(s.cpu / 20)) : -1;
@@ -180,8 +358,20 @@ const pet = {
       document.documentElement.style.setProperty('--pc', getComputedStyle(this.el).getPropertyValue('--pc'));
     }
     this.el.classList.toggle('net', !!(s && s.net.down > 2 * 1024 * 1024));
-    this.busy = (mood !== 'calm' && mood !== 'sleep') || this.el.classList.contains('net');
-    this.el.classList.toggle('alive', this.busy || !!this.fidgeting);
+    this.busy = !['calm', 'sleep', 'comfy'].includes(mood) || this.el.classList.contains('net');
+    this.el.classList.toggle('alive', this.busy || !!this.fidgeting || this.jollyEnd > performance.now());
+  },
+  jolly() {
+    if (this.mood !== 'comfy' || document.hidden) return;
+    const test = window.__petTest || '';
+    const k = test.startsWith('jolly') ? Number(test.slice(5)) % 4 : Math.floor(Math.random() * 4);
+    for (let i = 0; i < 4; i++) this.el.classList.remove(`jolly-${i}`);
+    void this.el.offsetWidth; // restart the CSS animations
+    this.el.classList.add(`jolly-${k}`);
+    this.jollyEnd = performance.now() + 3200;
+    this.refresh();
+    setTimeout(() => { this.el.classList.remove(`jolly-${k}`); this.refresh(); }, 3200);
+    this.jollyTimer = setTimeout(() => this.jolly(), test.startsWith('jolly') ? 4000 : 18000 + Math.random() * 20000);
   },
   look(p) {
     const r = this.el.getBoundingClientRect();
@@ -228,7 +418,7 @@ mc.onUserIdle((s) => { state.userIdle = s; pet.refresh(); });
 const cooldown = {};
 let bubbleTimer;
 function say(text, key, ms = 4200, cool = 120000) {
-  if (state.mode !== 'collapsed') return;
+  if (state.mode !== 'collapsed' || health.visible()) return;
   const now = Date.now();
   if (key && cooldown[key] && now - cooldown[key] < cool) return;
   if (key) cooldown[key] = now;
@@ -494,10 +684,11 @@ mc.onStats((s) => {
   $('#c-net .up span').textContent = fmtRate(s.net.up);
 
   // pet reactions
-  if (s.cpu > 90) { if (!hotSince) hotSince = Date.now(); if (Date.now() - hotSince > 8000) say(`CPU is maxed out (${Math.round(s.cpu)}%). Check the Apps tab?`, 'cpu'); } else hotSince = 0;
-  if (ramPct > 92) say(`RAM is almost full: ${fmtBytes(s.mem.used)} of ${fmtBytes(s.mem.total)}`, 'ram');
+  const watch = health.watching();
+  if (s.cpu > 90 && !watch) { if (!hotSince) hotSince = Date.now(); if (Date.now() - hotSince > 8000) say(`CPU is maxed out (${Math.round(s.cpu)}%). Check the Apps tab?`, 'cpu'); } else hotSince = 0;
+  if (ramPct > 92 && !watch) say(`RAM is almost full: ${fmtBytes(s.mem.used)} of ${fmtBytes(s.mem.total)}`, 'ram');
   const lowDisk = s.disks.find((d) => d.free / d.total < 0.06);
-  if (lowDisk) say(`${lowDisk.drive} is almost full (${fmtBytes(lowDisk.free)} left). Try the Cleaner.`, 'disk', 5000, 30 * 60000);
+  if (lowDisk && !watch) say(`${lowDisk.drive} is almost full (${fmtBytes(lowDisk.free)} left). Try the Cleaner.`, 'disk', 5000, 30 * 60000);
   pet.refresh();
 
   if (state.mode !== 'panel' || document.hidden) return;
@@ -828,6 +1019,10 @@ function applySettings(s) {
   renderHistory();
   if (s.speedHistory?.[0]) showResult(s.speedHistory[0]);
   if (typeof power !== 'undefined') power.fill();
+  $('#set-health-desc').textContent = state.provider
+    ? "At startup and when the PC is under strain (CPU pinned, RAM full, hot GPU, disk full), a small model (Haiku, or Codex's smallest) takes a quick look and suggests a fix. Fix it hands the job to the top model (Opus / Codex at high effort) in your permission mode."
+    : 'At startup and when the PC is under strain (CPU pinned, RAM full, hot GPU, disk full), pop up a warning and log it. Connect Claude Code or Codex for AI checks and one-click fixes.';
+  if (typeof health !== 'undefined') health.render();
 }
 $$('[data-set]').forEach((el) => el.addEventListener('change', async () => {
   const v = el.type === 'checkbox' ? el.checked : el.value;
@@ -1456,10 +1651,11 @@ const power = {
     const pct = Math.round(s.measured * 100);
     const meas = $('#pw-meas');
     meas.style.setProperty('--mc', pct >= 70 ? 'var(--green)' : pct >= 40 ? 'var(--amber)' : '#ff8a4d');
-    meas.querySelector('b').textContent = `${pct}% measured`;
+    const mac = s.platform === 'darwin';
+    meas.querySelector('b').textContent = s.dcMeasured && mac ? 'DC measured · wall estimated' : `${pct}% measured`;
     const main = s.onBattery ? (s.batteryW ?? s.dcW) : s.wallW;
     tweenNum($('#pw-main'), main);
-    $('#pw-from').textContent = s.onBattery ? 'From the battery' : 'From the wall';
+    $('#pw-from').textContent = s.onBattery ? 'From the battery' : mac ? 'Estimated wall power' : 'From the wall';
     const loss = (s.parts.find((p) => p.kind === 'psu') || {}).watts || 0;
     const lines = [];
     if (s.onBattery) lines.push(['', 'Paid for when it recharges']);
@@ -1467,7 +1663,8 @@ const power = {
       const perH = (s.wallW / 1000) * price;
       lines.push(['amber', `${money(cur, perH)} per hour`], ['', `${money(cur, perH * 24)} for 24 h at this rate`]);
     } else lines.push(['amber', 'Set your electricity price below'], ['', 'to see costs']);
-    lines.push(['', `Inside the PC ${Math.round(s.dcW)} W · loss ${Math.round(loss)} W`]);
+    lines.push(['', `System ${Math.round(s.dcW)} W · loss ${Math.round(loss)} W`]);
+    if (s.sourceNote) lines.push(['note', s.sourceNote]);
     $('#pw-lines').innerHTML = lines.map(([c, t]) => `<span class="${c}">${esc(t)}</span>`).join('');
     $('#pw-mbar').style.width = `${Math.max(0, Math.min(100, s.measured * 100))}%`;
     // costs: today actual, then week / month / year projected
@@ -1541,6 +1738,15 @@ const power = {
     if (!(wall > 0 && wall < 5000)) { toast('Enter the watts your meter shows first'); return; }
     if (!s || !s.ready || s.onBattery) return;
     const monitor = Number(state.settings.powerMonitorW) || 0;
+    if (s.dcMeasured && s.platform === 'darwin') {
+      // a Mac measures its own DC input: calibrate the charger's efficiency instead
+      const eff = s.dcW / (wall - monitor);
+      if (!Number.isFinite(eff) || eff < 0.5 || eff > 1) { toast("The wall reading must exceed the Mac's measured DC input; check the meter and monitor value"); return; }
+      applySettings(await mc.setSetting('powerPsuEff', Math.round(eff * 1000) / 10));
+      $('#pw-wall').value = '';
+      toast(`Calibrated charger efficiency to ${Math.round(eff * 100)}%`);
+      return;
+    }
     const eff = s.wallW - monitor > 1 ? Math.max(0.5, Math.min(1, s.dcW / (s.wallW - monitor))) : s.effAuto;
     const rest = (s.parts.find((p) => p.kind === 'rest') || {}).watts ?? s.restAutoW;
     const newRest = Math.round((rest + (wall - monitor) * eff - s.dcW) * 10) / 10;
@@ -1611,6 +1817,7 @@ mc.onIdle((idle) => { if (idle) { setMode('collapsed'); hideBubble(); } });
 (async () => {
   state.static = await mc.getStatic();
   applySettings(await mc.getSettings());
+  if (mc.getHealth) health.update(await mc.getHealth());
   limits = await mc.getLimits();
   renderLimits();
   pet.refresh();

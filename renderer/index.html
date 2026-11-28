@@ -101,6 +101,11 @@
             <div class="sys" id="sysinfo"></div>
           </div>
         </div>
+        <div class="card health-card">
+          <div class="card-h"><span>Health checks</span><span class="hc-right"><span id="hc-by"></span><button class="ghost" id="hc-now">Check now</button></span></div>
+          <div id="hc-list"></div>
+          <div class="hc-peaks" id="hc-peaks"></div>
+        </div>
       </div>
 
       <!-- CONTROLS -->
@@ -262,7 +267,7 @@
             <label><span>Rest of the system</span><input data-pw="powerRestW"><em>W</em></label>
             <label><span>Power supply efficiency</span><input data-pw="powerPsuEff"><em>%</em></label>
             <label><span>Monitor(s)</span><input data-pw="powerMonitorW" placeholder="0"><em>W</em></label>
-            <label><span>PC is on per day</span><input data-pw="powerHours"><em>h</em></label>
+            <label><span>Hours on per day</span><input data-pw="powerHours"><em>h</em></label>
             <label><span>A wall meter reads</span><button class="ghost" id="pw-cal">Apply</button><input id="pw-wall" placeholder="watts"><em>W</em></label>
           </div>
           <p class="pw-note">Counts while Mission Control is running; sleep and shutdown use very little. On a laptop on battery, energy is counted when it recharges. Got a plug-in power meter? Enter its reading and press Apply to calibrate the estimate.</p>
@@ -303,6 +308,7 @@
           <label class="set"><div><b>Show sides only on hover</b><small>Keep only the pet visible when collapsed. Hover to reveal both sides; click the pet to open Mission Control.</small></div><input type="checkbox" data-set="hideSidesUntilHover"><i class="sw"></i></label>
           <label class="set"><div><b>Idle during fullscreen</b><small>Hide and stop all sampling while a game or video is fullscreen.</small></div><input type="checkbox" data-set="idleOnFullscreen"><i class="sw"></i></label>
           <label class="set"><div><b>Collapse when clicking away</b><small>Fold back into the notch when another window gets focus.</small></div><input type="checkbox" data-set="collapseOnBlur"><i class="sw"></i></label>
+          <label class="set health-only"><div><b>Health checks</b><small id="set-health-desc">At startup and when the PC is under strain (CPU pinned, RAM full, hot GPU, disk full), pop up a warning and log it.</small></div><input type="checkbox" data-set="healthChecks"><i class="sw"></i></label>
           <label class="set claude-only"><div><b>Auto-refresh Claude limits</b><small>Every 10 min while a 5-hour window is open, using a tiny Haiku request. Chat replies always update them.</small></div><input type="checkbox" data-set="autoLimits"><i class="sw"></i></label>
           <label class="set" id="set-codex-editor" style="display:none"><div><b>Use Codex from your code editor</b><small>No Codex CLI is installed, but the OpenAI extension in VS Code / Cursor bundles one. Turn on to use it for chat and limits.</small></div><input type="checkbox" data-set="codexFromEditor"><i class="sw"></i></label>
           <div class="set ai-only"><div><b>AI permission mode</b><small><span class="claude-only">Claude: Auto runs safe actions itself and blocks risky ones. </span><span class="codex-only">Codex: Auto and Accept edits use its workspace-write sandbox. </span>Plan is read-only.</small></div>
@@ -367,6 +373,7 @@
 
 <!-- The pet lives above the shell so its glow is never clipped -->
 <div id="pet" class="hit calm" title="Click: Mission Control  -  Right-click: Ask Claude  -  Scroll: volume">
+  <canvas class="pet-rocket" width="160" height="150"></canvas>
   <div class="pet-halo"></div>
   <div class="pet-orbit"><i></i></div>
   <div class="pet-float">
@@ -378,9 +385,18 @@
     </div>
   </div>
   <div class="zzz"><i>z</i><i>z</i><i>z</i></div>
+  <div class="notes"><i>&#9834;</i><i>&#9835;</i><i>&#9834;</i></div>
+  <div class="sparkles"><i></i><i></i><i></i><i></i><i></i><i></i></div>
 </div>
 
 <div id="bubble"></div>
+<!-- AI health check popup (shown when the backend provides mc.getHealth) -->
+<div id="health-pop" class="hit">
+  <div class="hp-head"><i class="hp-dot"></i><b class="hp-title"></b><small class="hp-by"></small><button class="hp-x" title="Dismiss">&#10005;</button></div>
+  <p class="hp-sum"></p>
+  <p class="hp-act"></p>
+  <div class="hp-btns"><button class="hp-fix"></button><button class="hp-det">Details</button></div>
+</div>
 <div id="toast"></div>
 
 <script src="app.js"></script>

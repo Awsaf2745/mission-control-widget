@@ -610,6 +610,7 @@ body.many-tabs #clock { margin-right: 4px; }
 .pw-from { margin-top: 4px; font-size: 9.5px; letter-spacing: .17em; text-transform: uppercase; color: var(--cyan); }
 .pw-lines { margin-top: 10px; display: flex; flex-direction: column; gap: 5px; font-size: 11.5px; color: var(--dim); }
 .pw-lines .amber { color: var(--amber); }
+.pw-lines .note { color: var(--dim-2); font-size: 10.5px; }
 .pw-mbar { margin-top: auto; height: 6px; margin-right: 8px; border-radius: 3px; background: rgba(255, 181, 71, .22); overflow: hidden; }
 .pw-mbar i { display: block; height: 100%; width: 0; border-radius: 3px; background: var(--green); box-shadow: 0 0 8px rgba(68, 255, 168, .5); transition: width .5s var(--ease); }
 .pw-mlab { display: flex; justify-content: space-between; margin: 5px 8px 0 0; font-size: 8.5px; letter-spacing: .14em; text-transform: uppercase; }
@@ -660,3 +661,80 @@ body.many-tabs #clock { margin-right: 4px; }
 .cr-built { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
 .cr-built span { font-size: 10.5px; color: var(--dim); }
 .cr-built b { display: block; font-size: 12px; font-weight: 600; color: var(--text); }
+
+/* ---------------- AI health checks (shown when the backend provides them) ---------------- */
+.health-card, .health-only, #health-pop { display: none; }
+body.has-health .health-card { display: block; }
+body.has-health .health-only { display: flex; }
+.hc-right { display: flex; align-items: center; gap: 10px; }
+#hc-by { font-size: 9px; letter-spacing: .14em; color: var(--dim-2); }
+#hc-now { height: 22px; padding: 0 10px; font-size: 10px; }
+.hc-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto auto auto; align-items: center; column-gap: 10px; padding: 6px 0; border-top: 1px solid rgba(110, 200, 255, .06); }
+.hc-row:first-child { border-top: 0; }
+.hc-row .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--sc); justify-self: center; }
+.hc-row.bad .dot { box-shadow: 0 0 9px var(--sc); }
+.hc-row .t { min-width: 0; }
+.hc-row .t b { display: block; font-size: 12px; font-weight: 400; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-row .t small { display: block; margin-top: 2px; font-size: 10.5px; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hc-row .by { font-size: 10px; color: var(--dim-2); }
+.hc-row .when { font-family: var(--mono); font-size: 10px; color: var(--dim-2); }
+.hc-row .ghost { height: 20px; padding: 0 10px; font-size: 9.5px; }
+.hc-empty { padding: 8px 0; font-size: 11.5px; color: var(--dim); }
+.hc-peaks { margin-top: 6px; font-size: 10px; color: var(--dim-2); }
+
+body.has-health #health-pop { display: block; }
+#health-pop { position: absolute; top: 54px; left: 50%; width: 430px; padding: 12px; border-radius: 14px; background: rgba(10, 16, 30, .97); border: 1px solid color-mix(in srgb, var(--sc, var(--cyan)) 45%, transparent); box-shadow: 0 0 20px color-mix(in srgb, var(--sc, var(--cyan)) 18%, transparent); opacity: 0; transform: translate(-50%, -10px); transition: opacity .25s, transform .45s var(--spring); pointer-events: none; z-index: 15; }
+#health-pop.show { opacity: 1; transform: translate(-50%, 0); pointer-events: auto; }
+.hp-head { display: flex; align-items: center; gap: 8px; height: 16px; }
+.hp-dot { position: relative; width: 8px; height: 8px; flex: none; margin-left: 2px; border-radius: 50%; background: var(--sc, var(--cyan)); }
+#health-pop.pulse .hp-dot::after { content: ''; position: absolute; inset: -1px; border-radius: 50%; border: 1px solid var(--sc); animation: hp-ring 1.4s ease-out infinite; }
+@keyframes hp-ring { to { transform: scale(2.4); opacity: 0; } }
+.hp-title { flex: 1; min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hp-by { font-size: 8.5px; letter-spacing: .14em; text-transform: uppercase; color: var(--dim-2); white-space: nowrap; }
+.hp-x { width: 18px; height: 18px; font-size: 10px; color: var(--dim); border-radius: 5px; }
+.hp-x:hover { color: var(--text); background: rgba(255, 255, 255, .06); }
+.hp-sum { margin-top: 4px; font-size: 11px; line-height: 1.4; color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.hp-act { margin-top: 3px; font-size: 11px; color: var(--cyan); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hp-act:empty { display: none; }
+.hp-btns { display: flex; gap: 8px; margin-top: 8px; }
+.hp-btns button { height: 26px; padding: 0 13px; border-radius: 8px; font-size: 10.5px; letter-spacing: .14em; text-transform: uppercase; }
+.hp-fix { color: #041018; font-weight: 700; background: linear-gradient(90deg, var(--cyan), var(--violet)); box-shadow: 0 0 12px rgba(62, 243, 255, .2); }
+.hp-fix:hover { filter: brightness(1.12); }
+.hp-fix.hide { display: none; }
+.hp-det { border: 1px solid var(--line-2); }
+.hp-det:hover { background: rgba(62, 243, 255, .08); border-color: rgba(62, 243, 255, .45); }
+
+/* ---------------- pet: comfy (all calm for 10 min), jolly bits, and the rocket ride ---------------- */
+#pet.comfy { --pc: #5dffc4; }
+#pet.comfy .eye { height: 5px; width: 7px; background: transparent; border: 2px solid var(--pc); border-bottom: 0; border-radius: 6px 6px 0 0; box-shadow: 0 -2px 6px -2px var(--pc); }
+#pet.comfy .cheek { opacity: .8; }
+#pet.jolly-0 .pet-float { animation: jolly-hop .75s cubic-bezier(.3, 0, .4, 1) 2 !important; }
+@keyframes jolly-hop { 50% { transform: translateY(-7px); } }
+#pet.jolly-1 .pet-float { animation: jolly-dance .667s ease-in-out 4 !important; }
+@keyframes jolly-dance { 25% { transform: translate(3px, -1.5px); } 50% { transform: translate(0, 0); } 75% { transform: translate(-3px, -1.5px); } }
+#pet.jolly-1 .fin.l { animation: fin-flap-l .33s ease-in-out 9; } #pet.jolly-1 .fin.r { animation: fin-flap-r .33s ease-in-out 9; }
+@keyframes fin-flap-l { 50% { transform: rotate(38deg); } } @keyframes fin-flap-r { 50% { transform: rotate(-38deg); } }
+#pet.jolly-2 .pet-float, #pet.jolly-3 .pet-float { animation: jolly-sway 1.25s ease-in-out 2 !important; }
+@keyframes jolly-sway { 25% { transform: translate(2px, -1px); } 75% { transform: translate(-2px, -1px); } }
+.notes { position: absolute; left: 44px; top: 30px; pointer-events: none; }
+.notes i { position: absolute; font-style: normal; font-size: 11px; opacity: 0; }
+.notes i:nth-child(1) { color: var(--pink); } .notes i:nth-child(2) { color: var(--cyan); animation-delay: .7s !important; } .notes i:nth-child(3) { color: var(--violet); animation-delay: 1.4s !important; }
+#pet.jolly-2 .notes i { animation: note-up 2s ease-out 1 both; }
+@keyframes note-up { 0% { opacity: 0; transform: translate(0, 0); } 20% { opacity: 1; } 50% { transform: translate(6px, -14px); } 100% { opacity: 0; transform: translate(8px, -28px); } }
+#pet.jolly-3 .eye:last-child { animation: wink 3.2s linear 1; }
+@keyframes wink { 13%, 34% { height: 0; border-radius: 1px; border-width: 2px; background: var(--pc); } }
+.sparkles { position: absolute; left: 23px; top: 21px; pointer-events: none; }
+.sparkles i { position: absolute; width: 7px; height: 7px; margin: -3.5px 0 0 -3.5px; opacity: 0; background: linear-gradient(currentColor, currentColor) center / 100% 1.3px no-repeat, linear-gradient(currentColor, currentColor) center / 1.3px 100% no-repeat; color: #ffe07a; }
+.sparkles i:nth-child(even) { color: var(--cyan); }
+#pet.jolly-3 .sparkles i { animation: sparkle 1.6s cubic-bezier(.2, .8, .3, 1) 1 both; }
+.sparkles i:nth-child(1) { --a: 17deg; } .sparkles i:nth-child(2) { --a: 77deg; } .sparkles i:nth-child(3) { --a: 137deg; }
+.sparkles i:nth-child(4) { --a: 197deg; } .sparkles i:nth-child(5) { --a: 257deg; } .sparkles i:nth-child(6) { --a: 317deg; }
+@keyframes sparkle { 0% { opacity: 1; transform: rotate(var(--a)) translateX(22px) rotate(calc(-1 * var(--a))) scale(1.4); } 100% { opacity: 0; transform: rotate(var(--a)) translateX(34px) rotate(calc(-1 * var(--a))) scale(.3); } }
+#pet.rocket { --pc: #ffb547; }
+#pet.rocket .pet-halo { animation: halo .6s ease-in-out infinite !important; }
+#pet.rocket .pet-float { animation: rumble .12s linear infinite !important; }
+@keyframes rumble { 0% { transform: translate(.6px, -1.5px); } 50% { transform: translate(-.6px, -.9px); } 100% { transform: translate(.6px, -1.5px); } }
+#pet.rocket .eye { height: 10px; width: 6px; }
+#pet.rocket .fin.l { transform: rotate(28deg); animation: fin-flap-l .2s ease-in-out infinite; } #pet.rocket .fin.r { transform: rotate(-28deg); animation: fin-flap-r .2s ease-in-out infinite; }
+.pet-rocket { position: absolute; left: -57px; top: -30px; width: 160px; height: 150px; pointer-events: none; opacity: 0; transform: translateY(26px); transition: opacity .3s, transform .5s var(--spring); }
+#pet.rocket.collapsed .pet-rocket { opacity: 1; transform: none; }
