@@ -22,8 +22,20 @@ Rust code where possible:
   taskbar auto-hides while it's on and the dock reserves its strip. Turning the mode off or quitting
   restores the taskbar setting, the work area and the colours.
 
-The Power and Credits tabs appear only where the backend provides them, so the Electron edition keeps
-its six tabs.
+- **AI health checks:** at startup, under sustained strain (CPU pinned, RAM full, hot GPU, disk almost
+  full, heavy load) and after long fullscreen sessions, a small model (Haiku, or Codex's smallest) reads a
+  snapshot of the stats and the busiest processes and gives a verdict, a suggestion and a fix. Findings
+  pop up under the notch; **Fix with Opus / Codex** starts a fresh chat with the top model at high
+  effort, in your permission mode. Checks and hourly stats are logged to `health-log.json` (shared with
+  the pure Rust edition) and listed on the Overview tab with 24-hour peaks. There's a Settings toggle;
+  without an AI CLI the widget still warns locally.
+- **Pet moods:** **comfy** after 10 calm minutes (happy eyes, plus a hop, dance, tune or sparkly wink
+  every 18–38 s) and a **rocket ride** while the network runs at 10 MB/s or more.
+- **Mac power readings:** on macOS the Power tab reads the Mac's own DC input through the Swift helper
+  and estimates the wall figure from it; calibrating against a meter then sets the charger efficiency.
+
+The Power and Credits tabs, health checks and their toggle appear only where the backend provides
+them, so the Electron edition keeps its six tabs. It does share the pet moods and charts.
 
 |                    | Electron edition         | Rust edition                              |
 | ------------------ | ------------------------ | ----------------------------------------- |
@@ -114,7 +126,8 @@ value) and write what each call returned. Add `MC_SELFTEST_SPEED=1` for a speed 
 Other dev switches: `MC_SETTINGS_DIR` (use a throwaway settings folder, including the power log),
 `MC_NO_LOGIN=1` (don't touch the startup entry), `MC_LOGIN_TASK=<name>` (test the startup task under
 another name), `MC_NO_AI=1` (preview the layout without Claude Code or Codex), `MC_DIAG_POWER=1` (log
-every power reading) and `MC_POWER_ESTIMATE=1` (ignore the CPU and NVIDIA sensors). `MC_SHOTS` /
+every power reading), `MC_POWER_ESTIMATE=1` (ignore the CPU and NVIDIA sensors), `MC_HEALTH_DEMO=1`
+(show a sample health warning) and `MC_PET_TEST=rocket|comfy|jolly0..3` (hold a pet mood). `MC_SHOTS` /
 `MC_DIAG` keep their meaning of "never change system colours, the taskbar or startup".
 
 ### Status

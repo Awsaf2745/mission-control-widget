@@ -58,6 +58,10 @@
     getPower: () => inv('power_get'),
     getCredits: (force) => inv('credits_get', { force: !!force }),
     openUrl: (url) => inv('open_url', { url: String(url) }),
+    // AI health checks (the renderer shows them only when these exist)
+    getHealth: () => inv('health_get'),
+    healthCheckNow: () => fire('health_check_now'),
+    healthFix: (id) => inv('health_fix', { id }),
     listProcs: () => inv('procs_list'),
     killProcs: (pids) => inv('procs_kill', { pids }),
     scanCache: () => inv('cleaner_scan'),
@@ -90,5 +94,6 @@
     onSpeed: on('speed:progress'),
     onCleaner: on('cleaner:progress'),
     onAi: on('ai'),
+    onHealth: on('health'),
   };
 })();
