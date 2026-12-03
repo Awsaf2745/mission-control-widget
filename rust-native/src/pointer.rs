@@ -20,8 +20,8 @@ pub fn spawn(ptr: Arc<Mutex<Pointer>>, ctx: egui::Context) {
         .ok();
 }
 
-/// Shake detection: a shake is several quick changes of direction, covering real distance, within about
-/// a second (anywhere on screen). Works in physical pixels, scaled to the display.
+/// Shake detection: a shake is many big swings back and forth, covering a lot of distance, within about
+/// a second and a half (anywhere on screen). Works in physical pixels, scaled to the display.
 #[derive(Default)]
 struct Shake {
     trail: std::collections::VecDeque<(std::time::Instant, f64, f64)>,
@@ -35,21 +35,24 @@ impl Shake {
 
     /// Returns true when a shake has just happened.
     fn feed(&mut self, x: f64, y: f64, scale: f64) -> bool {
-        use std::time::Instant;
-        let now = Instant::now();
+        self.feed_at(std::time::Instant::now(), x, y, scale)
+    }
+
+    fn feed_at(&mut self, now: std::time::Instant, x: f64, y: f64, scale: f64) -> bool {
         if self.trail.back().is_some_and(|(_, px, py)| (px - x).abs() < 0.5 && (py - y).abs() < 0.5) {
             // still: let the trail age out
         } else {
             self.trail.push_back((now, x, y));
         }
-        while self.trail.front().is_some_and(|(t, _, _)| now.duration_since(*t).as_secs_f32() > 1.1) {
+        while self.trail.front().is_some_and(|(t, _, _)| now.duration_since(*t).as_secs_f32() > 1.6) {
             self.trail.pop_front();
         }
-        if self.cooldown.is_some_and(|t| now.duration_since(t).as_secs_f32() < 1.5) || self.trail.len() < 6 {
+        if self.cooldown.is_some_and(|t| now.duration_since(t).as_secs_f32() < 2.5) || self.trail.len() < 12 {
             return false;
         }
         // count direction reversals of meaningful moves on each axis, and the distance covered
-        let min_step = 5.0 * scale;
+        // only big swings count (ignores normal pointing and small wiggles)
+        let min_step = 40.0 * scale;
         let (mut rev, mut dist) = (0u32, 0.0f64);
         for axis in 0..2 {
             let mut last_sign = 0i8;
@@ -68,7 +71,11 @@ impl Shake {
                 }
             }
         }
-        if rev >= 6 && dist >= 900.0 * scale {
+        if std::env::var_os("MC_DIAG_SHAKE").is_some() && rev >= 2 {
+            eprintln!("[shake] rev={rev} dist={dist:.0} pts={} span={:.2}s scale={scale}", self.trail.len(), self.trail.back().map(|b| b.0.duration_since(self.trail[0].0).as_secs_f32()).unwrap_or(0.0));
+        }
+        // a real, sustained shake: many swings back and forth covering a lot of ground in ~1.5 s
+        if rev >= 10 && dist >= 2800.0 * scale {
             self.trail.clear();
             self.cooldown = Some(now);
             return true;
@@ -125,4 +132,46 @@ fn tick(ptr: &Arc<Mutex<Pointer>>, ctx: &egui::Context, shake: &mut Shake) -> bo
         ctx.request_repaint();
     }
     near
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Shake;
+    use std::time::{Duration, Instant};
+
+    /// Feeds a path sampled every 33 ms (the pointer thread's pace when away from the widget).
+    fn run(path: impl Fn(f64) -> (f64, f64), secs: f64) -> u32 {
+        let mut s = Shake::default();
+        let t0 = Instant::now();
+        let mut n = 0;
+        let mut t = 0.0;
+        while t <= secs {
+            let (x, y) = path(t);
+            if s.feed_at(t0 + Duration::from_secs_f64(t), x, y, 1.0) {
+                n += 1;
+            }
+            t += 0.033;
+        }
+        n
+    }
+
+    #[test]
+    fn a_little_wiggle_does_not_count() {
+        // 4 quick back-and-forths, 300 px wide, in one second
+        assert_eq!(run(|t| (800.0 + 150.0 * (t * 2.0 * std::f64::consts::TAU).sin(), 400.0), 1.0), 0);
+        // the same for a bit longer but small (80 px)
+        assert_eq!(run(|t| (800.0 + 40.0 * (t * 4.0 * std::f64::consts::TAU).sin(), 400.0), 3.0), 0);
+    }
+
+    #[test]
+    fn normal_pointing_does_not_count() {
+        // sweeping across the screen and back twice
+        assert_eq!(run(|t| (200.0 + 1400.0 * (0.5 - 0.5 * (t * std::f64::consts::PI).cos()), 300.0 + 200.0 * t), 4.0), 0);
+    }
+
+    #[test]
+    fn a_real_shake_counts_once() {
+        // a vigorous shake: 4 swings a second, 500 px wide, for 2 seconds
+        assert_eq!(run(|t| (800.0 + 250.0 * (t * 4.0 * std::f64::consts::TAU).sin(), 400.0 + 30.0 * (t * 7.0).sin()), 2.0), 1);
+    }
 }

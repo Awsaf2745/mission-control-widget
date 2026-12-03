@@ -93,8 +93,10 @@ Besides its moods (calm, happy, thinking, stressed, sleepy, comfy), the pet reac
   and your best under the notch. Beating your best earns a celebration when you pause. It only counts
   key presses, never which keys; turn it off in Settings → Typing speed.
 - **Network speed:** the eyes glow brighter at 10, 20 and 40 MB/s.
-- **Shaking the pointer:** it gets dizzy (spiral eyes, stars), and cross if you keep doing it.
-- **Fullscreen video:** it gets squished flat as the widget steps aside, then pops back and shakes it off.
+- **Shaking the pointer:** a real shake (a second or two of wide back-and-forth, not a little wiggle)
+  makes it dizzy (spiral eyes, stars); keep doing it and it gets cross.
+- **Fullscreen video:** it gets squished flat up against the top of the screen as the widget steps aside,
+  then pops back down and shakes it off.
 - **Idle:** now and then it looks around, stretches, hops, waves or yawns. A click sends hearts up.
 
 ## Extreme mode dock (Windows)

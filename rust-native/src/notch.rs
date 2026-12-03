@@ -712,7 +712,9 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
     let c = rect.center();
     // squash & stretch anchored at the pet's feet, then the press scale around its centre
     let (psx, psy) = (pose.sx, pose.sy);
-    let foot = pos2(c.x, base.y + 40.0);
+    // squash & stretch anchor: the feet normally; the top of the head when squeezed up against the
+    // top of the screen (fullscreen squish)
+    let foot = if pose.from_top { pos2(c.x, base.y + 3.0) } else { pos2(c.x, base.y + 40.0) };
     let tf = move |q: Pos2| {
         let q = foot + vec2((q.x - foot.x) * psx, (q.y - foot.y) * psy);
         c + (q - c) * scale

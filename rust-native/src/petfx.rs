@@ -66,11 +66,13 @@ pub struct Pose {
     /// where the eyes look (overrides following the pointer)
     pub look: Option<Vec2>,
     pub tint: Option<Color32>,
+    /// squash against the top edge (the pet hangs from the top of the screen) instead of its feet
+    pub from_top: bool,
 }
 
 impl Default for Pose {
     fn default() -> Self {
-        Self { active: false, off: Vec2::ZERO, sx: 1.0, sy: 1.0, eyes: Eyes::Auto, mouth: Mouth::None, fins: None, look: None, tint: None }
+        Self { active: false, off: Vec2::ZERO, sx: 1.0, sy: 1.0, eyes: Eyes::Auto, mouth: Mouth::None, fins: None, look: None, tint: None, from_top: false }
     }
 }
 
@@ -108,6 +110,7 @@ pub struct Fx {
     last_t: f64,
     /// when the window should hide after the squish (fullscreen idle)
     pub hide_at: Option<f64>,
+    top_anchor: bool,
 }
 
 impl Fx {
@@ -140,6 +143,7 @@ impl Fx {
             sm_s: vec2(1.0, 1.0),
             last_t: 0.0,
             hide_at: None,
+            top_anchor: false,
         }
     }
 
@@ -341,7 +345,8 @@ pub fn pose(app: &mut App, now: f64) -> Pose {
         Act::Squish => {
             let k = ease(t / 0.35);
             let w = (t * 18.0).sin() * 0.04 * k;
-            p = Pose { active: true, sx: 1.0 + 0.42 * k - w, sy: 1.0 - 0.55 * k + w, eyes: Eyes::Squeeze, mouth: Mouth::Wavy, fins: Some((-0.5 * k, 0.5 * k)), ..p };
+            // pushed up from below and flattened against the top of the screen
+            p = Pose { active: true, sx: 1.0 + 0.42 * k - w, sy: 1.0 - 0.55 * k + w, eyes: Eyes::Squeeze, mouth: Mouth::Wavy, fins: Some((0.5 * k, -0.5 * k)), from_top: true, ..p };
         }
         Act::Unsquish => {
             let k = SPRING.at((t / 0.55).min(1.0));
@@ -351,7 +356,7 @@ pub fn pose(app: &mut App, now: f64) -> Pose {
             let eyes = if t < 0.55 { Eyes::Squeeze } else if t < 1.35 { Eyes::Closed } else { Eyes::Happy };
             let mouth = if t < 0.55 { Mouth::O(0.8) } else if t < 1.35 { Mouth::Flat } else { Mouth::Smile(0.9) };
             let flap = if (0.55..1.35).contains(&t) { 0.6 * (t * 30.0).sin() } else { 0.3 };
-            p = Pose { active: true, off: vec2(shake, 0.0), sx, sy, eyes, mouth, fins: Some((0.3 + flap, -0.3 - flap)), ..p };
+            p = Pose { active: true, off: vec2(shake, 0.0), sx, sy, eyes, mouth, fins: Some((0.3 + flap, -0.3 - flap)), from_top: true, ..p };
         }
         Act::Dizzy => {
             p = Pose { active: true, off: vec2(2.2 * (t * 5.2).sin(), 1.2 * (t * 10.0 + 1.0).sin()), eyes: Eyes::Dizzy, mouth: Mouth::Wavy, fins: Some((-0.2 + 0.25 * (t * 6.0).sin(), 0.2 + 0.25 * (t * 6.0 + 1.5).sin())), ..p };
@@ -439,6 +444,11 @@ pub fn pose(app: &mut App, now: f64) -> Pose {
     if p.active || (app.fx.sm_s - vec2(1.0, 1.0)).length() > 0.002 || app.fx.sm_off.length() > 0.05 {
         p.active = true;
     }
+    // the squeeze anchor stays at the top until the pet is back to its normal shape
+    if matches!(app.fx.act, Act::Squish | Act::Unsquish) || (app.fx.sm_s - vec2(1.0, 1.0)).length() > 0.01 && app.fx.top_anchor {
+        p.from_top = true;
+    }
+    app.fx.top_anchor = p.from_top;
     p.off = app.fx.sm_off;
     p.sx = app.fx.sm_s.x;
     p.sy = app.fx.sm_s.y;
