@@ -1,6 +1,6 @@
 [package]
 name = "mission-control-native"
-version = "1.0.0"
+version = "1.5.0"
 description = "Mission Control widget: pure Rust edition (native GPU interface, no web view)"
 license = "MIT"
 edition = "2021"

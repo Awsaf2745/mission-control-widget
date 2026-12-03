@@ -1,6 +1,6 @@
 {
   "productName": "Mission Control Native",
-  "version": "1.0.0",
+  "version": "1.5.0",
   "identifier": "com.missioncontrol.widget.native",
   "description": "Futuristic top-centre widget with an animated pet, live Mac stats and more (pure Rust edition)",
   "authors": ["Mission Control contributors"],

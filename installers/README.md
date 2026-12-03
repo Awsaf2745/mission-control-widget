@@ -8,7 +8,7 @@ developer tools to use them.
 | `Mission Control_1.2.0_x64-setup.exe` | Windows 10 / 11, 64-bit: the Tauri Rust edition, with AI health checks, the Power and Credits tabs and the Extreme mode dock | 2.1 MB |
 | `Mission Control_1.2.0_aarch64.dmg` | macOS 12+ on Apple Silicon (M1 and later): the Tauri Rust edition | 2.9 MB |
 | `Mission Control Native_1.0.0_aarch64.dmg` | macOS 12+ on Apple Silicon: the **pure Rust edition**, built and smoke-tested locally on an Apple M4 Mac | 3.5 MB |
-| `Mission Control Native_1.0.0_x64-setup.exe` | Windows 10 / 11, 64-bit: the [pure Rust edition](../rust-native/README.md) (no web view) | 4.1 MB |
+| `Mission Control Native_1.5.0_x64-setup.exe` | Windows 10 / 11, 64-bit: the [pure Rust edition](../rust-native/README.md) (no web view) | 4.1 MB |
 
 There is no Intel Mac build yet. On an Intel Mac, build from source (see the main README).
 
@@ -48,7 +48,7 @@ The Tauri macOS installer above was produced by CI (the `Rust edition` workflow 
 ```
 8d1234607d980d8ef31ce0bc0ed8d315cfa88000869335579697876f0c48a8f9  Mission Control Native_1.0.0_aarch64.dmg
 c314e2ae26df4bc36e86b22a3d08b66c786e36cf2729bb519613003f86837946  Mission Control_1.2.0_x64-setup.exe
-0bc494d8e773d7deac12225b156c2d890c010ba01f5c25198c6e08ad523dcda8  Mission Control Native_1.0.0_x64-setup.exe
+5acdc6a7a7a9daab2a707c7d4ac5cd28c1210ee178139793f274c24e9daec987  Mission Control Native_1.5.0_x64-setup.exe
 51ea37754d219454aa0c284809f8b87135a582acb527cd6856aeb782df365879  Mission Control_1.2.0_aarch64.dmg
 ```
 

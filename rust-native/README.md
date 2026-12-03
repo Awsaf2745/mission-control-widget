@@ -71,7 +71,7 @@ Measured on one Windows 11 PC (i5-12400, RTX 3060), widget collapsed, same setti
 
 ## Install
 
-- **Windows:** run `installers/Mission Control Native_1.0.0_x64-setup.exe`. It installs for your
+- **Windows:** run `installers/Mission Control Native_1.5.0_x64-setup.exe`. It installs for your
   user account only (no admin rights). SmartScreen may warn because the installer isn't code-signed:
   click **More info**, then **Run anyway**.
 - **macOS (Apple Silicon):** download [`Mission Control Native_1.0.0_aarch64.dmg`](../installers/Mission%20Control%20Native_1.0.0_aarch64.dmg), open it and drag **Mission Control Native** into Applications. This is the pure Rust/egui build, distinct from the older Tauri installer named `Mission Control_...dmg`. The local build is ad-hoc signed and is not Apple-notarized; macOS may require approval in Privacy & Security before first use.
@@ -129,7 +129,7 @@ Installers use [cargo-packager](https://github.com/crabnebula-dev/cargo-packager
 
 ```powershell
 cargo install cargo-packager --locked
-cargo packager --release          # Windows: dist\mission-control_1.0.0_x64-setup.exe
+cargo packager --release          # Windows: dist\mission-control_1.5.0_x64-setup.exe
 ```
 
 ```bash
