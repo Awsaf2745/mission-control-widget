@@ -166,10 +166,6 @@ pub fn us_style() -> bool {
 pub fn fmt_time(d: chrono::DateTime<chrono::Local>) -> String {
     if us_style() { d.format("%I:%M %p").to_string() } else { d.format("%H:%M").to_string() }
 }
-/// "03:33 · Sat 28 Nov" (clock in the panel's tab bar)
-pub fn fmt_clock(d: chrono::DateTime<chrono::Local>) -> String {
-    if us_style() { d.format("%I:%M %p · %a, %b %-d").to_string() } else { d.format("%H:%M · %a %-d %b").to_string() }
-}
 /// "28 Nov 03:33" (speed test history)
 pub fn fmt_short(d: chrono::DateTime<chrono::Local>) -> String {
     if us_style() { d.format("%b %-d, %I:%M %p").to_string() } else { d.format("%-d %b %H:%M").to_string() }

@@ -61,8 +61,6 @@ pub enum Mood {
     Sleep,
     /// everything has been normal for a long while: happy eyes, and now and then a little jolly bit
     Comfy,
-    /// the network is flying (10 MB/s or more): the pet rides a rocket
-    Rocket,
 }
 
 pub struct Pet {
@@ -89,8 +87,6 @@ pub struct Pet {
     cand_n: u8,
     /// since when everything has been normal (app clock; 0 = not normal right now)
     pub normal_since: f64,
-    pub rocket: bool,
-    rocket_lo: f64,
     next_jolly: f64,
     pub jolly_start: f64,
     pub jolly_until: f64,
@@ -122,8 +118,6 @@ impl Default for Pet {
             cand: -1,
             cand_n: 0,
             normal_since: 0.0,
-            rocket: false,
-            rocket_lo: 0.0,
             next_jolly: 0.0,
             jolly_start: 0.0,
             jolly_until: 0.0,
@@ -186,7 +180,6 @@ impl Pet {
             Mood::Think => rgb(0xff, 0xa0, 0x71),
             Mood::Excited => rgb(0xc4, 0x8b, 0xff),
             Mood::Comfy => rgb(0x5d, 0xff, 0xc4),
-            Mood::Rocket => rgb(0xff, 0xb5, 0x47),
             Mood::Calm if self.hue_step >= 0 => hsl(186.0 + self.hue_step as f32 * 22.0, 100.0, 62.0 + self.hue_step as f32 * 2.0),
             _ => self.root_pc,
         }
@@ -195,34 +188,13 @@ impl Pet {
 
 /// pet.refresh() from app.js
 fn refresh_pet(app: &mut App) {
+    crate::petfx::update(app);
     let s = &app.stats;
     let ram = if s.is_null() { 0.0 } else { s["mem"]["used"].as_f64().unwrap_or(0.0) / s["mem"]["total"].as_f64().unwrap_or(1.0).max(1.0) * 100.0 };
     let cpu = s["cpu"].as_f64().unwrap_or(0.0);
     let now = app.now;
     // dev: MC_PET_TEST=rocket|comfy holds that mood, to see the animations
     let test = std::env::var("MC_PET_TEST").unwrap_or_default();
-    // rocket: on at 10 MB/s (either direction), off once it stays under 8 MB/s for 3 s
-    let net = s["net"]["down"].as_f64().unwrap_or(0.0).max(s["net"]["up"].as_f64().unwrap_or(0.0));
-    {
-        let pet = &mut app.pet;
-        const MB: f64 = 1024.0 * 1024.0;
-        if test == "rocket" {
-            pet.rocket = true;
-        } else if s.is_null() {
-            pet.rocket = false;
-        } else if net >= 10.0 * MB {
-            pet.rocket = true;
-            pet.rocket_lo = 0.0;
-        } else if pet.rocket && net < 8.0 * MB {
-            if pet.rocket_lo == 0.0 {
-                pet.rocket_lo = now;
-            } else if now - pet.rocket_lo > 3.0 {
-                pet.rocket = false;
-            }
-        } else {
-            pet.rocket_lo = 0.0;
-        }
-    }
     // comfy: nothing wrong (load and memory easy, no open health warning, someone at the PC) for 10 min
     let alert_bad = app.health.alert.and_then(|i| app.health.get(i)).is_some_and(|e| e.status == "warn" || e.status == "critical");
     let normal = !s.is_null() && cpu < 60.0 && ram < 85.0 && !alert_bad && !app.speed_running && app.user_idle <= 180.0;
@@ -234,8 +206,6 @@ fn refresh_pet(app: &mut App) {
     let comfy = test == "comfy" || test.starts_with("jolly") || (app.pet.normal_since > 0.0 && now - app.pet.normal_since >= 600.0);
     let mood = if app.ai_busy {
         Mood::Think
-    } else if app.pet.rocket {
-        Mood::Rocket
     } else if app.speed_running {
         Mood::Excited
     } else if app.shell_hover || app.mode != Mode::Collapsed {
@@ -706,6 +676,7 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
     if let Some(r) = &resp {
         let tip = format!("Click: Mission Control  -  Right-click: Ask {}  -  Scroll: volume", if app.provider == Some("codex") { "Codex" } else { "Claude" });
         if r.clicked() {
+            app.fx.hearts.push(now); // boop
             app.set_mode(if app.mode == Mode::Collapsed { Mode::Panel } else { Mode::Collapsed });
         } else if r.secondary_clicked() {
             app.set_mode(if app.mode == Mode::Chat { Mode::Collapsed } else { Mode::Chat });
@@ -724,6 +695,9 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         crate::backend::call("r:vol", crate::backend::sys("stepVolume".into(), serde_json::json!({ "delta": d })));
     }
     let scale = app.a.v("pet_press", if pressed { 0.92 } else { 1.0 }, 0.5, SPRING);
+    let pose = crate::petfx::pose(app, now);
+    // eye glow grows with network speed (10 / 20 / 40 MB/s)
+    let glow_k = app.a.v("net_glow", app.fx.net_level as f32, 0.8, SMOOTH);
     let pet = &app.pet;
     let mood = pet.mood;
     let alive = pet.alive;
@@ -731,20 +705,26 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
     let jolly = mood == Mood::Comfy && pet.jolly_until > now;
     let (jk, jt) = (pet.jolly_kind, (now - pet.jolly_start) as f32);
     let collapsed = app.mode == Mode::Collapsed;
-    let pc_t = pet.pc();
+    let pc_t = pose.tint.unwrap_or(pet.pc());
     let pc = app.a.color("pet_pc", pc_t, 0.8);
     let eye_c = app.a.color("eye_pc", pc_t, 0.6);
     let p = ui.painter().clone();
     let c = rect.center();
-    let tf = |q: Pos2| c + (q - c) * scale;
+    // squash & stretch anchored at the pet's feet, then the press scale around its centre
+    let (psx, psy) = (pose.sx, pose.sy);
+    let foot = pos2(c.x, base.y + 40.0);
+    let tf = move |q: Pos2| {
+        let q = foot + vec2((q.x - foot.x) * psx, (q.y - foot.y) * psy);
+        c + (q - c) * scale
+    };
     let s = scale;
 
     // halo
-    let halo_period = if mood == Mood::Sleep { 6.0 } else if mood == Mood::Rocket { 0.6 } else if pet.net { 1.2 } else { 3.4 };
+    let halo_period = if mood == Mood::Sleep { 6.0 } else if app.fx.net_level >= 2 { 0.8 } else if pet.net { 1.2 } else { 3.4 };
     let hk = if alive { pulse(at, halo_period) } else { 0.0 };
     let halo_base = if mood == Mood::Sleep { 0.10 } else { 0.22 };
-    let halo_op = halo_base + (0.34 - halo_base) * hk;
-    let halo_r = 30.7 * (1.0 + 0.18 * hk) * s;
+    let halo_op = halo_base + (0.34 - halo_base) * hk + 0.08 * glow_k;
+    let halo_r = 30.7 * (1.0 + 0.18 * hk + 0.06 * glow_k) * s;
     radial(&p, c, halo_r, fade(pc, halo_op));
     // orbit (think / excited)
     let orbit_on = matches!(mood, Mood::Think | Mood::Excited);
@@ -774,10 +754,6 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         let ph = ((at / 0.5) % 1.0) as f32;
         let k = if ph < 0.25 { -EASE_IN_OUT.at(ph / 0.25) } else if ph < 0.75 { -1.0 + 2.0 * EASE_IN_OUT.at((ph - 0.25) / 0.5) } else { 1.0 - EASE_IN_OUT.at((ph - 0.75) / 0.25) };
         off.x = 0.8 * k;
-    } else if mood == Mood::Rocket {
-        // engine rumble, lifted a little
-        off.x = 0.7 * (now * 53.0).sin() as f32;
-        off.y = -1.5 + 0.7 * (now * 41.0).sin() as f32;
     } else if jolly {
         use std::f32::consts::{PI, TAU};
         match jk {
@@ -802,14 +778,12 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         let per = if mood == Mood::Sleep { 6.0 } else { 3.4 };
         off.y = 1.6 * pulse(at, per);
     }
-    let o = |x: f32, y: f32| tf(base + off + vec2(x, y));
-
-    // the rocket (only under the collapsed notch, where there's room)
-    let rk = app.a.v("rocket_k", if mood == Mood::Rocket && collapsed { 1.0 } else { 0.0 }, 0.5, SPRING);
-    if rk > 0.01 {
-        draw_rocket(&p, &o, now, rk.clamp(0.0, 1.0));
+    if pose.active {
+        off = pose.off;
         app.pet.continuous = true;
     }
+    let o = |x: f32, y: f32| tf(base + off + vec2(x, y));
+
 
     // fins
     let happy = matches!(mood, Mood::Happy | Mood::Comfy);
@@ -821,30 +795,33 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         0.0
     };
     let mut fin_ang = 18f32.to_radians() * fin_k * (1.0 - wig);
-    if mood == Mood::Rocket {
-        fin_ang = (28.0 + 8.0 * (now * 30.0).sin() as f32).to_radians();
-    } else if jolly && jk == 1 {
+    if jolly && jk == 1 {
         fin_ang = (18.0 + 20.0 * (jt * std::f32::consts::TAU * 3.0).sin()).to_radians();
     }
-    draw_fin(&p, o(1.0, 15.0), o(9.0, 27.0), true, fin_ang, s);
-    draw_fin(&p, o(37.0, 15.0), o(45.0, 27.0), false, -fin_ang, s);
+    let (fl, fr) = match pose.fins {
+        Some((l, r)) => (app.a.v("fin_l", l, 0.12, SMOOTH), app.a.v("fin_r", r, 0.12, SMOOTH)),
+        None => (app.a.v("fin_l", fin_ang, 0.3, SMOOTH), app.a.v("fin_r", -fin_ang, 0.3, SMOOTH)),
+    };
+    draw_fin(&p, o(1.0, 15.0), o(9.0, 27.0), true, fl, s);
+    draw_fin(&p, o(37.0, 15.0), o(45.0, 27.0), false, fr, s);
 
     // body
     let bc = o(23.0, 21.0);
     let br = 17.0 * s;
-    let body_rect = Rect::from_center_size(bc, vec2(br * 2.0, br * 2.0));
+    let brad = vec2(br * psx, br * psy);
+    let body_rect = Rect::from_center_size(bc, brad * 2.0);
     shadow(&p, body_rect, br, Vec2::ZERO, 14.0, 0.0, fade(pc, 0.45));
     let focal = o(6.0 + 10.88, 4.0 + 8.84);
     let stops = [(0.0, rgb(0xff, 0xff, 0xff)), (0.22, rgb(0xd6, 0xe3, 0xf2)), (0.62, rgb(0x8c, 0x9c, 0xb6)), (1.0, rgb(0x4a, 0x58, 0x73))];
     let hole = bc + vec2(-3.0, -4.0) * s;
-    disc(&p, bc, br, |q| {
+    disc(&p, bc, brad, |q| {
         let base = stops_at(&stops, q.distance(focal) / (34.17 * s));
         // inset -3px -4px 8px rgba(10,16,30,.55)
         let d = q.distance(hole);
         let sh = ((d - (br - 2.0 * s)) / (8.0 * s) + 0.35).clamp(0.0, 1.0);
         over(rgba(10, 16, 30, 0.55 * sh), base)
     });
-    p.circle_stroke(bc, br + 0.5, Stroke::new(1.0, rgba(255, 255, 255, 0.12)));
+    p.add(egui::epaint::EllipseShape::stroke(bc, brad + vec2(0.5, 0.5), Stroke::new(1.0, rgba(255, 255, 255, 0.12))));
 
     // visor
     let visor = Rect::from_min_max(o(10.0, 13.0), o(36.0, 28.0));
@@ -855,6 +832,7 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
     // eyes (follow the pointer)
     let target = { app.ptr.lock().unwrap().eye_target };
     let target = if mood == Mood::Think { vec2(2.5, -1.8) } else { target };
+    let target = pose.look.unwrap_or(target);
     let dt = ui.input(|i| i.stable_dt).min(0.1);
     let k = 1.0 - (1.0 - 0.28f32).powf(dt * 60.0);
     let e = &mut app.pet.eye;
@@ -866,9 +844,10 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
     }
     let eye_off = app.pet.eye;
     let blink = app.pet.blink_until > now && mood != Mood::Sleep;
+    let eye_style = pose.eyes;
     let (ew_t, eh_t) = match mood {
         Mood::Happy => (7.0, 5.0),
-        Mood::Excited | Mood::Rocket => (6.0, 10.0),
+        Mood::Excited => (6.0, 10.0),
         Mood::Sleep => (7.0, 2.0),
         Mood::Stressed => (5.0, 6.0),
         _ => (5.0, 8.0),
@@ -877,7 +856,14 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
     let eh = if blink { app.a.v("eye_h", 1.0, 0.09, EASE) } else { app.a.v("eye_h", eh_t, 0.09, EASE) };
     let rot_t = if mood == Mood::Stressed { 18f32 } else { 0.0 };
     let rot = app.a.v("eye_rot", rot_t, 0.3, SPRING).to_radians();
-    let happy_k = app.a.v("eye_happy", if happy { 1.0 } else { 0.0 }, 0.3, EASE);
+    let happy_eyes = match eye_style {
+        crate::petfx::Eyes::Happy => true,
+        crate::petfx::Eyes::Auto => happy,
+        _ => false,
+    };
+    let happy_k = app.a.v("eye_happy", if happy_eyes { 1.0 } else { 0.0 }, 0.3, EASE);
+    let sleepy = app.a.v("eye_sleepy", if eye_style == crate::petfx::Eyes::Sleepy { 0.5 } else { 1.0 }, 0.3, EASE);
+    let (ew, eh) = (ew * psx, eh * psy * sleepy);
     let vp = p.clone().with_clip_rect(visor);
     let ec = visor.center() + eye_off * s;
     let eye_op = if mood == Mood::Sleep { 0.6 } else { 1.0 };
@@ -885,7 +871,14 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         let cx = ec.x + sign * (7.0 / 2.0 + ew / 2.0) * s;
         let center = pos2(cx, ec.y);
         let wink = jolly && jk == 3 && (0.4..1.1).contains(&jt) && i == 1;
-        if wink {
+        if glow_k > 0.05 && mood != Mood::Sleep {
+            // brighter, wider glow at 10 / 20 / 40 MB/s, whatever the eyes are doing (spills past the visor)
+            let pulse_k = if glow_k > 2.5 { 0.85 + 0.15 * (now * 8.0).sin() as f32 } else { 1.0 };
+            radial(&p, center, (5.0 + 5.5 * glow_k) * s, fade(eye_c, 0.2 * glow_k * pulse_k));
+        }
+        if crate::petfx::draw_eye(&vp, eye_style, center, ew * s, eh_t * psy * s, i == 0, eye_c, now, glow_k) {
+            // a special eye style was drawn
+        } else if wink {
             let w2 = ew * s / 2.0;
             glow_line(&vp, &[pos2(cx - w2, ec.y + 1.0), pos2(cx + w2, ec.y + 1.0)], 2.0 * s, eye_c, 3.0);
         } else if happy_k > 0.5 {
@@ -898,12 +891,16 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
             let r = Rect::from_center_size(center, vec2(ew * s, eh * s));
             let ang = if i == 0 { rot } else { -rot };
             if mood != Mood::Sleep {
-                glow(&vp, r, 3.0, 6.0, fade(eye_c, 0.9 * eye_op));
+                glow(&vp, r, 3.0, 6.0 + 4.0 * glow_k, fade(eye_c, (0.9 * eye_op + 0.05 * glow_k).min(1.0)));
             }
             if ang.abs() > 0.01 {
                 rot_rect(&vp, r, ang, fade(eye_c, eye_op));
             } else {
                 fill(&vp, r, 3.0_f32.min(r.height() / 2.0), fade(eye_c, eye_op));
+                if glow_k > 1.5 {
+                    // white-hot core at high speed
+                    fill(&vp, r.shrink(1.2), 1.5, fade(Color32::WHITE, 0.35 * (glow_k - 1.5)));
+                }
                 if r.height() > 3.0 && mood != Mood::Sleep {
                     vp.rect_stroke(r.shrink(0.5), cr(2.5), Stroke::new(0.8, rgba(255, 255, 255, 0.35)), egui::StrokeKind::Middle);
                 }
@@ -911,13 +908,15 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         }
     }
     // cheeks
-    let ck = app.a.v("cheek", if happy { 0.8 } else { 0.0 }, 0.4, EASE);
+    let cheeky = happy || matches!(eye_style, crate::petfx::Eyes::Happy | crate::petfx::Eyes::Star) || matches!(pose.mouth, crate::petfx::Mouth::Smile(_));
+    let ck = app.a.v("cheek", if cheeky { 0.8 } else { 0.0 }, 0.4, EASE);
     if ck > 0.01 {
         for x in [12.0, 29.0] {
             let r = Rect::from_min_max(o(x, 29.0), o(x + 5.0, 32.0));
             p.add(egui::epaint::EllipseShape::filled(r.center(), r.size() / 2.0, fade(rgb(0xff, 0x7f, 0xb5), ck)));
         }
     }
+    crate::petfx::draw_mouth(&p, pose.mouth, o(23.0, 31.0), s);
     // jolly extras: a little tune, or a burst of sparkles
     if jolly && jk == 2 {
         let cols = [PINK, CYAN, VIOLET];
@@ -927,7 +926,7 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
                 continue;
             }
             let at_ = o(47.0 + 8.0 * ph + 2.5 * (ph * 9.0).sin(), 40.0 - 28.0 * ph);
-            note(&p, at_, fade(col, (std::f32::consts::PI * ph).sin()));
+            crate::petfx::note(&p, at_, fade(col, (std::f32::consts::PI * ph).sin()));
         }
     }
     if jolly && jk == 3 {
@@ -953,6 +952,7 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
         p.add(egui::epaint::EllipseShape::filled(d, vec2(2.5, 3.5) * s, fade(rgb(0x7f, 0xd8, 0xff), oa)));
         app.pet.continuous = true;
     }
+    crate::petfx::draw_front(app, &p, &o, now, collapsed, pc);
     // zzz
     let zo = app.a.v("zzz", if mood == Mood::Sleep { 1.0 } else { 0.0 }, 0.6, EASE);
     if zo > 0.01 && alive {
@@ -967,86 +967,16 @@ fn draw_pet(app: &mut App, ui: &mut Ui, shifted: bool, hover: bool, hits: &mut V
             text(&p, pos, Align2::LEFT_TOP, "z", font7(size), fade(DIM, a * zo), 0.0);
         }
     }
-    app.pet.continuous |= alive || blink || app.pet.fidgeting;
+    app.pet.continuous |= alive || blink || app.pet.fidgeting || app.fx.animating(now);
 }
 
-/// The pet's rocket: speed lines streaking past, smoke, a flickering flame, fins and a body the pet sits
-/// on (drawn before the pet, so the pet covers its top). `rk` slides it in from below.
-fn draw_rocket(p: &Painter, o: &dyn Fn(f32, f32) -> Pos2, now: f64, rk: f32) {
-    let t = (now % 3600.0) as f32;
-    let dy = (1.0 - rk) * 26.0;
-    let q = |x: f32, y: f32| o(x, y + dy);
-    // speed lines and smoke stay under the notch, clear of the bar's chips
-    let below = p.clip_rect().intersect(Rect::from_min_max(pos2(0.0, 47.0), pos2(crate::app::WIN_W, 400.0)));
-    let pl = p.clone().with_clip_rect(below);
-    // speed lines streaking down past the pet: it's going up
-    let xs = [-30.0, -22.0, -14.0, 60.0, 68.0, 76.0, -38.0, 84.0, -6.0];
-    for (i, x) in xs.into_iter().enumerate() {
-        let fi = i as f32;
-        let ph = (t * 2.6 + fi * 0.377).fract();
-        let y = -24.0 + ph * 120.0;
-        let len = 10.0 + (fi * 1.7).sin().abs() * 10.0;
-        let al = rk * 0.45 * (1.0 - (ph - 0.5).abs() * 2.0).max(0.0);
-        pl.line_segment([o(x, y), o(x, y + len)], Stroke::new(1.2, fade(rgb(0x9e, 0xf6, 0xff), al)));
-    }
-    let flick = 1.0 + 0.22 * (t * 37.0).sin() + 0.12 * (t * 23.0).sin();
-    let fl = 22.0 * flick;
-    // smoke puffs drifting away below
-    for i in 0..8 {
-        let fi = i as f32;
-        let ph = (t * 1.3 + fi / 8.0).fract();
-        let x = 23.0 + (fi * 2.1).sin() * (3.0 + ph * 16.0);
-        let y = 62.0 + fl * 0.7 + ph * 36.0;
-        pl.circle_filled(q(x, y), 2.5 + ph * 6.0, fade(rgba(190, 205, 230, 0.3), rk * (1.0 - ph)));
-    }
-    // flame: glow, then orange, yellow and a white-hot core
-    radial(p, q(23.0, 66.0 + fl * 0.3), 22.0, fade(rgb(0xff, 0x8a, 0x3d), 0.45 * rk));
-    flame(p, &q, 60.0, 6.5, fl, fade(rgb(0xff, 0x6b, 0x2d), 0.9 * rk));
-    flame(p, &q, 60.0, 4.3, fl * 0.7, fade(rgb(0xff, 0xd2, 0x4d), rk));
-    flame(p, &q, 60.0, 2.2, fl * 0.38, fade(Color32::WHITE, rk));
-    // fins
-    let finc = fade(rgb(0xff, 0x4f, 0x8b), rk);
-    p.add(Shape::convex_polygon(vec![q(15.0, 44.0), q(15.0, 57.0), q(7.0, 61.0), q(8.0, 52.0)], finc, Stroke::NONE));
-    p.add(Shape::convex_polygon(vec![q(31.0, 44.0), q(38.0, 52.0), q(39.0, 61.0), q(31.0, 57.0)], finc, Stroke::NONE));
-    // body: a shaded cylinder with a stripe and a porthole, then the nozzle
-    let body = Rect::from_min_max(q(14.0, 26.0), q(32.0, 58.0));
-    hgrad(p, body, 7.0, &[(0.0, fade(rgb(0x8c, 0x9c, 0xb6), rk)), (0.42, fade(rgb(0xf4, 0xf8, 0xff), rk)), (1.0, fade(rgb(0x5a, 0x68, 0x84), rk))]);
-    fill(p, Rect::from_min_max(q(14.0, 45.0), q(32.0, 48.5)), 0.0, fade(rgb(0xff, 0x4f, 0x8b), rk));
-    p.circle_filled(q(23.0, 52.5), 2.4, fade(rgb(0x1a, 0x2a, 0x44), rk));
-    p.circle_filled(q(23.0, 52.5), 1.5, fade(CYAN, rk));
-    fill(p, Rect::from_min_max(q(18.0, 57.0), q(28.0, 61.0)), 1.5, fade(rgb(0x3a, 0x44, 0x58), rk));
-}
-
-/// A teardrop flame hanging from (23, y0), `half_w` wide at the top, `len` long.
-fn flame(p: &Painter, q: &dyn Fn(f32, f32) -> Pos2, y0: f32, half_w: f32, len: f32, color: Color32) {
-    let n = 10;
-    let w = |u: f32| half_w * (1.0 - u).powf(0.7) * (1.0 + 0.25 * (u * std::f32::consts::PI).sin());
-    let mut pts: Vec<Pos2> = (0..=n).map(|i| {
-        let u = i as f32 / n as f32;
-        q(23.0 + w(u), y0 + u * len)
-    }).collect();
-    pts.extend((0..n).rev().map(|i| {
-        let u = i as f32 / n as f32;
-        q(23.0 - w(u), y0 + u * len)
-    }));
-    p.add(Shape::convex_polygon(pts, color, Stroke::NONE));
-}
-
-/// A little music note (head, stem, flag).
-fn note(p: &Painter, at: Pos2, c: Color32) {
-    p.add(egui::epaint::EllipseShape::filled(at, vec2(3.2, 2.4), c));
-    let top = at + vec2(2.8, -9.0);
-    p.line_segment([at + vec2(2.8, -0.5), top], Stroke::new(1.2, c));
-    p.add(Shape::line(vec![top, top + vec2(3.0, 2.0), top + vec2(4.0, 5.0)], Stroke::new(1.2, c)));
-}
-
-fn disc(p: &Painter, c: Pos2, r: f32, color: impl Fn(Pos2) -> Color32) {
+fn disc(p: &Painter, c: Pos2, r: Vec2, color: impl Fn(Pos2) -> Color32) {
     let (segs, rings) = (48u32, 8u32);
     let feather = 1.0 / p.ctx().pixels_per_point();
     let mut mesh = Mesh::default();
     mesh.colored_vertex(c, color(c));
     for k in 1..=rings {
-        let rr = r * k as f32 / rings as f32;
+        let rr = r * (k as f32 / rings as f32);
         for i in 0..segs {
             let a = std::f32::consts::TAU * i as f32 / segs as f32;
             let q = c + vec2(a.cos(), a.sin()) * rr;
@@ -1055,7 +985,7 @@ fn disc(p: &Painter, c: Pos2, r: f32, color: impl Fn(Pos2) -> Color32) {
     }
     for i in 0..segs {
         let a = std::f32::consts::TAU * i as f32 / segs as f32;
-        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * (r + feather), Color32::TRANSPARENT);
+        mesh.colored_vertex(c + vec2(a.cos(), a.sin()) * (r + vec2(feather, feather)), Color32::TRANSPARENT);
     }
     for i in 0..segs {
         mesh.add_triangle(0, 1 + i, 1 + (i + 1) % segs);

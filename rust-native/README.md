@@ -80,6 +80,23 @@ Measured on one Windows 11 PC (i5-12400, RTX 3060), widget collapsed, same setti
 Run only one edition at a time: they all sit in the same spot at the top of the screen, share one
 settings file and use the same "launch at startup" entry.
 
+## The pet
+
+Besides its moods (calm, happy, thinking, stressed, sleepy, comfy), the pet reacts to what you do:
+
+- **Music:** headphones on, and a dance that follows the beat of what's playing (read from Windows' media
+  controls and the output level). The style follows the genre, guessed from the track's tags, title
+  and artist: a rave with colour-cycling eyes (electronic), headbanging (rock), a nod with shades (hip
+  hop), a slow eyes-closed sway (lo-fi, jazz), conducting (classical), a droop with a tear (sad songs)
+  and a happy bounce (everything else).
+- **Typing** (Windows): it looks down at a tiny keyboard and taps along, with your live words per minute
+  and your best under the notch. Beating your best earns a celebration when you pause. It only counts
+  key presses, never which keys; turn it off in Settings → Typing speed.
+- **Network speed:** the eyes glow brighter at 10, 20 and 40 MB/s.
+- **Shaking the pointer:** it gets dizzy (spiral eyes, stars), and cross if you keep doing it.
+- **Fullscreen video:** it gets squished flat as the widget steps aside, then pops back and shakes it off.
+- **Idle:** now and then it looks around, stretches, hops, waves or yawns. A click sends hearts up.
+
 ## Extreme mode dock (Windows)
 
 On Windows, Extreme mode themes the Start menu and accent colours like the other editions and, in
@@ -160,6 +177,8 @@ This verifies the bundle and seven read-only native helper queries (including po
 | `MC_DEV_OFFSET_X=<px>` | Shift the window sideways, to test next to an installed copy |
 | `MC_NO_AI=1` | Preview the layout without Claude Code / Codex |
 | `MC_DEV_QUIT_AFTER=<s>` | Quit normally after that many seconds (tests that Extreme mode restores everything) |
+| `MC_PET_TEST=act:dizzy` (`angry`, `celebrate`, `squish`, `unsquish`, `look`, `stretch`, `hop`, `yawn`, `wave`), `glow0`..`glow3` | Loop one pet reaction or speed-glow level |
+| `MC_KEYS_COUNT_INJECTED=1` | Count synthetic key presses too (automated typing tests) |
 | `MC_DOCK_DEBUG=1` | Log the dock's apps and how their icons resolved |
 | `MC_SHOTS_WAIT=<s>`, `MC_SHOTS_SCROLL=<px>` | With `MC_SHOTS`: wait before the first shot (default 6 s; ~100 fills the charts) / hold pages scrolled down |
 | `MC_PET_TEST=rocket\|comfy\|jolly0..3` | Hold the pet on the rocket, comfy, or repeating one jolly bit (0 hop, 1 dance, 2 tune, 3 wink) |

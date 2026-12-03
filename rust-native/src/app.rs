@@ -75,6 +75,8 @@ pub struct Pointer {
     pub taskbar: Option<(f64, f64, f64, f64)>,
     pub edge_hot: bool,
     pub ready: bool,
+    /// how many times the pointer has been shaken hard (the pet gets dizzy, then cross)
+    pub shakes: u32,
 }
 
 pub struct Bubble {
@@ -178,6 +180,8 @@ pub struct App {
     pub power: Arc<crate::power::PowerMon>,
     pub pw: crate::power_page::PowerUi,
     pub health: crate::health::Health,
+    /// the pet's reactions and activities (petfx.rs)
+    pub fx: crate::petfx::Fx,
     /// when the current fullscreen idle began (app clock)
     pub idle_since: f64,
     pub q: Arc<Mutex<VecDeque<(String, Value)>>>,
@@ -293,6 +297,7 @@ impl App {
             power: crate::power::PowerMon::start(be.clone()),
             pw: Default::default(),
             health: Default::default(),
+            fx: crate::petfx::Fx::new(crate::media::spawn()),
             idle_since: 0.0,
             be,
             q,
@@ -599,6 +604,8 @@ impl App {
     // ---------------- settings ----------------
     pub fn apply_settings(&mut self, s: Value) {
         self.settings = s;
+        // typing speed (Windows): on unless turned off in Settings
+        crate::keys::set_enabled(cfg!(windows) && self.settings["typingMeter"] != false);
         self.apply_ai();
         if let Some(h) = self.settings["speedHistory"].as_array().and_then(|a| a.first()).cloned() {
             if self.speed.result.is_null() {
@@ -772,10 +779,15 @@ impl App {
             self.be.stop_work();
             self.set_mode(Mode::Collapsed);
             self.hide_bubble();
-            crate::idle::hide(self.native_handle);
+            // the pet gets squished flat first, then the widget steps aside
+            self.fx.start(crate::petfx::Act::Squish, self.now, 10.0);
+            self.fx.hide_at = Some(self.now + 0.9);
         } else {
+            self.fx.hide_at = None;
             crate::idle::show(self.native_handle);
             self.be.start_work();
+            // ...and pops back out, shaking off the squeeze
+            self.fx.start(crate::petfx::Act::Unsquish, self.now, 1.9);
         }
         self.place_key = None;
         if let Some(t) = &self.tray {
@@ -926,6 +938,14 @@ impl App {
             backend::call("r:procs", async { tokio::task::spawn_blocking(crate::processes::list).await.map_err(|e| e.to_string()) });
         }
         self.apps.kill_arm.retain(|_, t| *t > now);
+        if let Some(t) = self.fx.hide_at {
+            if now >= t {
+                self.fx.hide_at = None;
+                if self.idle {
+                    crate::idle::hide(self.native_handle);
+                }
+            }
+        }
         // dev only: MC_DEV_QUIT_AFTER=<seconds> quits through the normal path (tests the restores)
         if let Some(t) = std::env::var("MC_DEV_QUIT_AFTER").ok().and_then(|v| v.parse::<f64>().ok()) {
             if now > t && !self.quitting {
@@ -944,7 +964,10 @@ impl App {
     }
 
     fn next_deadline(&self) -> Option<f64> {
-        let mut d: Vec<f64> = vec![self.next_place, self.pet.next_blink, self.pet.next_fidget, self.next_tick];
+        let mut d: Vec<f64> = vec![self.next_place, self.pet.next_blink, self.pet.next_fidget, self.next_tick, self.fx.next_bit];
+        if let Some(t) = self.fx.hide_at {
+            d.push(t);
+        }
         if self.prov_list().len() >= 2 {
             d.push(self.next_lim_cycle);
         }

@@ -179,12 +179,9 @@ fn tabs_nav(app: &mut App, ui: &mut Ui, r: Rect) {
             }
         }
     }
-    let clock = crate::platform::fmt_clock(chrono::Local::now());
-    let cr_ = text(&p, pos2(x - 8.0 + 4.0, r.center().y), Align2::RIGHT_CENTER, &clock, mono(11.0), DIM, 0.44);
-    app.next_tick = app.now + (60 - chrono::Local::now().timestamp() % 60) as f64;
-    // Tabs adapt to the available room beside the clock and tools.
+    // Tabs adapt to the available room beside the tools (no clock: Windows already shows one).
     let widths: Vec<f32> = TABS.iter().map(|t| text_w(&p, t.label(), font(11.0), 1.32)).collect();
-    let avail = cr_.left() - 12.0 - r.left();
+    let avail = x + 4.0 - 12.0 - r.left();
     let natural: f32 = widths.iter().map(|w| w + 26.0).sum::<f32>() + 2.0 * (TABS.len() as f32 - 1.0);
     let gaps = 2.0 * TABS.len().saturating_sub(1) as f32;
     let pad = if natural <= avail { 13.0 } else { ((avail - widths.iter().sum::<f32>() - gaps) / (2.0 * TABS.len() as f32)).max(0.0) };
@@ -1299,6 +1296,9 @@ fn settings(app: &mut App, ui: &mut Ui) {
     }
     rows.push(("hideSidesUntilHover", "Show sides only on hover".into(), "Keep only the pet visible when collapsed. Hover to reveal both sides; click the pet to open Mission Control.".into()));
     rows.push(("idleOnFullscreen", "Idle during fullscreen".into(), "Hide and stop all sampling while a game or video is fullscreen.".into()));
+    if app.is_win() {
+        rows.push(("typingMeter", "Typing speed".into(), "The pet shows your live typing speed and celebrates a new best. Only counts key presses; never records which keys.".into()));
+    }
     rows.push((
         "healthChecks",
         "Health checks".into(),
@@ -1317,7 +1317,8 @@ fn settings(app: &mut App, ui: &mut Ui) {
         rows.push(("codexFromEditor", "Use Codex from your code editor".into(), "No Codex CLI is installed, but the OpenAI extension in VS Code / Cursor bundles one. Turn on to use it for chat and limits.".into()));
     }
     for (k, title, sub) in rows {
-        let on = app.set_bool(k);
+        // typing speed is on unless turned off
+        let on = if k == "typingMeter" { app.settings[k] != false } else { app.set_bool(k) };
         let r = set_row(app, ui, k, &title, &sub, 38.0);
         let resp = hit(app, ui, r, ("set", k), Sense::click());
         let p = ui.painter().clone();

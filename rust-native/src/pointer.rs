@@ -10,18 +10,82 @@ use std::time::Duration;
 pub fn spawn(ptr: Arc<Mutex<Pointer>>, ctx: egui::Context) {
     std::thread::Builder::new()
         .name("mc-pointer".into())
-        .spawn(move || loop {
-            let near = tick(&ptr, &ctx);
-            std::thread::sleep(Duration::from_millis(if near { 16 } else { 50 }));
+        .spawn(move || {
+            let mut shake = Shake::default();
+            loop {
+                let near = tick(&ptr, &ctx, &mut shake);
+                std::thread::sleep(Duration::from_millis(if near || shake.busy() { 16 } else { 33 }));
+            }
         })
         .ok();
 }
 
-fn tick(ptr: &Arc<Mutex<Pointer>>, ctx: &egui::Context) -> bool {
+/// Shake detection: a shake is several quick changes of direction, covering real distance, within about
+/// a second (anywhere on screen). Works in physical pixels, scaled to the display.
+#[derive(Default)]
+struct Shake {
+    trail: std::collections::VecDeque<(std::time::Instant, f64, f64)>,
+    cooldown: Option<std::time::Instant>,
+}
+
+impl Shake {
+    fn busy(&self) -> bool {
+        self.trail.len() > 1
+    }
+
+    /// Returns true when a shake has just happened.
+    fn feed(&mut self, x: f64, y: f64, scale: f64) -> bool {
+        use std::time::Instant;
+        let now = Instant::now();
+        if self.trail.back().is_some_and(|(_, px, py)| (px - x).abs() < 0.5 && (py - y).abs() < 0.5) {
+            // still: let the trail age out
+        } else {
+            self.trail.push_back((now, x, y));
+        }
+        while self.trail.front().is_some_and(|(t, _, _)| now.duration_since(*t).as_secs_f32() > 1.1) {
+            self.trail.pop_front();
+        }
+        if self.cooldown.is_some_and(|t| now.duration_since(t).as_secs_f32() < 1.5) || self.trail.len() < 6 {
+            return false;
+        }
+        // count direction reversals of meaningful moves on each axis, and the distance covered
+        let min_step = 5.0 * scale;
+        let (mut rev, mut dist) = (0u32, 0.0f64);
+        for axis in 0..2 {
+            let mut last_sign = 0i8;
+            let mut acc = 0.0f64;
+            for w in self.trail.iter().collect::<Vec<_>>().windows(2) {
+                let d = if axis == 0 { w[1].1 - w[0].1 } else { w[1].2 - w[0].2 };
+                acc += d;
+                if acc.abs() >= min_step {
+                    let sign = if acc > 0.0 { 1 } else { -1 };
+                    if last_sign != 0 && sign != last_sign {
+                        rev += 1;
+                    }
+                    last_sign = sign;
+                    dist += acc.abs();
+                    acc = 0.0;
+                }
+            }
+        }
+        if rev >= 6 && dist >= 900.0 * scale {
+            self.trail.clear();
+            self.cooldown = Some(now);
+            return true;
+        }
+        false
+    }
+}
+
+fn tick(ptr: &Arc<Mutex<Pointer>>, ctx: &egui::Context, shake: &mut Shake) -> bool {
     let Some((cx, cy)) = crate::platform::cursor() else { return false };
     let mut p = ptr.lock().unwrap();
     if !p.ready {
         return false;
+    }
+    if shake.feed(cx, cy, p.ppp.max(0.5) as f64) {
+        p.shakes += 1;
+        ctx.request_repaint();
     }
     let ppp = p.ppp.max(0.1) as f64;
     let local = pos2(((cx - p.origin.0) / ppp) as f32, ((cy - p.origin.1) / ppp) as f32);
